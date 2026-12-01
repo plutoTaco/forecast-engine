@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import socket
 import webbrowser
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -19,6 +20,7 @@ import polars as pl
 import typer
 
 from engine.config import ClientProfile, ConfigError, list_clients, load_client
+from engine.config.envfile import load_env
 from engine.config.schema import quantile_column
 from engine.decide import report as decide_report
 from engine.decide.cost import add_decision_value_add, with_decision_costs
@@ -37,6 +39,7 @@ from engine.forecast import calibration
 from engine.forecast.arbitration import apply_selection
 from engine.forecast.base import ForecastContext, conform, get_forecaster
 from engine.ingest import IngestError, get_reader, read_exogenous
+from engine.reason.cli import register_reason_commands
 from engine.store import (
     EngineStore,
     PublishError,
@@ -46,6 +49,7 @@ from engine.store import (
 )
 from engine.store.export import SUPPORTED as EXPORT_FORMATS
 from engine.utils.console import console, log_step
+from engine.web.cli import register_web_command
 
 FORECAST_OUTPUT_COLUMNS = ["series_id", "period", "horizon", "model", "forecast"]
 PREVIEW_ROWS = 8
@@ -55,6 +59,13 @@ app = typer.Typer(
     no_args_is_help=True,
     help="ERP-native demand forecasting engine (Phase 0: baseline portfolio).",
 )
+
+
+@app.callback()
+def _startup() -> None:
+    """Runs before every command: read API keys from the project's .env file, if any."""
+    load_env()
+
 
 ClientOption = Annotated[str, typer.Option("--client", "-c", help="Client profile id.")]
 
@@ -66,6 +77,10 @@ def _load(client_id: str) -> tuple[ClientProfile, EngineStore]:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
     return client, EngineStore(client.client_id)
+
+
+register_reason_commands(app, lambda client: _load(client))
+register_web_command(app)
 
 
 def _require_data(store: EngineStore) -> tuple[pl.DataFrame, pl.DataFrame]:
@@ -86,6 +101,9 @@ def _ensure_profiles(store: EngineStore, client: ClientProfile, fact: pl.DataFra
             return profiles
     console.print("[dim]   no series profiles found — computing them now[/dim]")
     profiles = profile_series(fact, client.patterns, client.calendar.seasonal_period)
+    profiles = assign_volume_segments(
+        profiles, client.segments.head_share, client.segments.mid_share
+    )
     store.write_series_profiles(profiles)
     return profiles
 
@@ -396,6 +414,14 @@ def forecast(
             "--export", "-e", help="Also write every forecast to a .csv or .parquet file."
         ),
     ] = None,
+    cutoff: Annotated[
+        str | None,
+        typer.Option(
+            "--cutoff",
+            help="Forecast as if history ended at this month (YYYY-MM), to replay a past "
+            "decision and score it against what actually sold.",
+        ),
+    ] = None,
 ) -> None:
     """Forecast forward from the end of history using the arbitrated portfolio."""
     if export is not None and export.suffix.lower() not in EXPORT_FORMATS:
@@ -407,6 +433,20 @@ def forecast(
 
     profile, store = _load(client)
     fact, dim = _require_data(store)
+    if cutoff is not None:
+        try:
+            last = date.fromisoformat(f"{cutoff.strip()[:7]}-01")
+        except ValueError:
+            console.print("[red]--cutoff must be a month, YYYY-MM.[/red]")
+            raise typer.Exit(code=1) from None
+        fact = fact.filter(pl.col("period") <= last)
+        if fact.is_empty():
+            console.print(f"[red]No history on or before {cutoff}.[/red]")
+            raise typer.Exit(code=1)
+        console.print(
+            f"[yellow]Replay: history cut at {last:%Y-%m}. Model choice still comes from the "
+            "latest backtest; pass --model for a fully held-out replay.[/yellow]"
+        )
     ctx = ForecastContext(client=profile, series_meta=dim)
 
     selection = None
@@ -420,6 +460,23 @@ def forecast(
                 "[yellow]No arbitration available — run `engine backtest` first. "
                 f"Falling back to {profile.models.baseline}.[/yellow]"
             )
+        else:
+            # Series the backtest could not choose for (too little history, or new since)
+            # are still forecast, with the baseline, rather than dropped.
+            chosen = set(selection["series_id"].to_list())
+            missing = sorted(set(fact["series_id"].unique().to_list()) - chosen)
+            if missing:
+                console.print(
+                    f"[yellow]{len(missing)} series have no model choice from the backtest "
+                    f"(short or new history); they use {profile.models.baseline}.[/yellow]"
+                )
+                baseline = [profile.models.baseline] * len(missing)
+                selection = pl.concat(
+                    [
+                        selection.select("series_id", "model"),
+                        pl.DataFrame({"series_id": missing, "model": baseline}),
+                    ]
+                )
 
     models = (
         [model]

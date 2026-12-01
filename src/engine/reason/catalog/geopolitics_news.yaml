@@ -1,0 +1,9 @@
+id: geopolitics_news
+kind: geopolitics
+description: News search on a conflict, sanction, trade dispute or transport route.
+connectors: [news]
+news_query: '{topic}'
+required_params: [topic]
+mechanism_hint: >-
+  Conflicts and route disruptions usually reach costs, delays and availability first,
+  and demand later, if at all.

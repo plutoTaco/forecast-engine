@@ -1,0 +1,8 @@
+id: festival
+kind: calendar
+description: Dates of a named festival or public holiday in the forecast months versus last year, with the effect measured in the company's own history.
+connectors: [calendar]
+required_params: [festival]
+mechanism_hint: >-
+  A holiday that falls in a different month than last year can put a seasonal peak or
+  pause in the wrong month of a forecast learned from past years.

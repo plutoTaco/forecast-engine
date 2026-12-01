@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{{ PRODUCT }}{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', path='app.css') }}">
+<script src="{{ url_for('static', path='app.js') }}" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" aria-label="Main navigation">
+    <a class="brand" href="{% if user and not is_admin %}/c/{{ user.client_id }}{% else %}/{% endif %}">
+      <span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/></svg></span>
+      <span>{{ PRODUCT }}<small>Demand forecasting console</small></span>
+    </a>
+    {% if user and not is_admin %}
+    <nav class="side-nav">
+      <a class="nav" href="/c/{{ user.client_id }}" {% if client_id == user.client_id %}aria-current="page"{% endif %}>{{ icon('profile') }} <span class="name">{{ head.name if head else user.client_id }}</span></a>
+    </nav>
+    {% else %}
+    <nav class="side-nav">
+      <a class="nav" href="/" {% if section == 'portfolio' %}aria-current="page"{% endif %}>{{ icon('portfolio') }} Portfolio</a>
+      {% if is_admin %}<a class="nav" href="/clients/new" {% if section == 'new_client' %}aria-current="page"{% endif %}>{{ icon('plus') }} Add client</a>{% endif %}
+    </nav>
+    <form class="side-switch" method="get" action="/switch" aria-label="Switch client">
+      <select name="client" aria-label="Client" data-autosubmit>
+        <option value="">Portfolio</option>
+        {% for c in clients_nav %}<option value="{{ c.id }}" {% if client_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+      </select>
+      <button class="sm secondary" type="submit">Go</button>
+    </form>
+    <div class="side-label">Clients</div>
+    <nav class="side-nav side-clients">
+      {% for c in clients_nav %}
+      <a class="nav client" href="/c/{{ c.id }}" {% if client_id == c.id %}aria-current="page"{% endif %} title="{{ c.name }}">
+        <span class="dot {{ c.dot }}" aria-hidden="true"></span><span class="name">{{ c.name }}</span>
+      </a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    {% if user %}
+    <div class="side-foot">
+      <div class="who">Signed in as <b>{{ user.username }}</b></div>
+      <form method="post" action="/logout"><button class="sm secondary" type="submit">Sign out</button></form>
+    </div>
+    {% endif %}
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        {% block crumbs %}
+        {% if user and not is_admin %}
+        {% if head %}<b>{{ head.name }}</b>{% endif %}
+        {% else %}
+        <a href="/">Portfolio</a>
+        {% if head %}<span class="sep">/</span><b>{{ head.name }}</b>{% endif %}
+        {% endif %}
+        {% endblock %}
+      </nav>
+      <span class="spacer"></span>
+      <span class="today">{{ today_label }}</span>
+    </header>
+    {% if preview %}
+    <div class="preview-bar" role="note">{{ icon('info') }}<span><b>Preview mode.</b> AI answers are samples written by a script, not by an AI model. It runs on a copy of your data and nothing real is changed.</span></div>
+    {% endif %}
+    <main class="content">
+      {% if ok %}<div class="note ok" role="status">{{ icon('check') }}<span>{{ ok }}</span></div>{% endif %}
+      {% if err %}<div class="note err" role="alert">{{ icon('alert') }}<span>{{ err }}</span></div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+</body>
+</html>
